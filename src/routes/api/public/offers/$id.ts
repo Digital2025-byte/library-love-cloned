@@ -3,6 +3,7 @@ import { publicError, publicJson } from "@/lib/cms-public-http";
 import {
   OFFER_COLUMNS,
   isOfferId,
+  hasScheduledFlights,
   offerPayload,
   parseOfferInput,
   type OfferRow,
@@ -54,14 +55,27 @@ async function handleUpdate(request: Request, id: string) {
     const forbidden = await requireOfferAdmin(supabase);
     if (forbidden) return forbidden;
 
+    const current = await supabase.from("offers").select("details,updated_at").eq("id", id).maybeSingle();
+    if (current.error) return offerDbFailure(current.error);
+    if (!current.data) return offerNotFound(id);
+
+    const existing = current.data.details;
+    if (!("scheduledFlights" in parsed.offer.details) && hasScheduledFlights(existing)) {
+      return publicError(
+        "Reload this offer in an Admin version that supports scheduled flights before editing it",
+        "scheduled_flights_editor_required",
+        409,
+      );
+    }
     const { data, error } = await supabase
       .from("offers")
       .update(parsed.offer)
       .eq("id", id)
+      .eq("updated_at", current.data.updated_at)
       .select(OFFER_COLUMNS)
       .maybeSingle();
     if (error) return offerDbFailure(error);
-    if (!data) return offerNotFound(id);
+    if (!data) return publicError("This offer changed. Reload it and try again.", "offer_changed", 409);
     return okJson(offerPayload(data as unknown as OfferRow));
   } catch (error) {
     return serverFailure(error, "Update failed");

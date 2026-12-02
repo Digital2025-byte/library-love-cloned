@@ -4,6 +4,8 @@ import {
   OFFER_COLUMNS,
   OFFER_STATUSES,
   isOfferId,
+  hasScheduledFlights,
+  SCHEDULED_OFFER_ACTIVATION_MESSAGE,
   isPastExpiry,
   offerPayload,
   parseOfferStatus,
@@ -51,6 +53,9 @@ async function handleStatus(request: Request, id: string) {
     if (!current.data) return offerNotFound(id);
     const row = current.data as unknown as OfferRow;
 
+    if (status === "active" && hasScheduledFlights(row.details)) {
+      return publicError(SCHEDULED_OFFER_ACTIVATION_MESSAGE, "scheduled_offer_activation_unavailable", 409);
+    }
     if (status === "active" && isPastExpiry(row)) {
       return publicError(
         "This offer has already expired — extend its end date or passenger limit before activating it",
@@ -64,10 +69,11 @@ async function handleStatus(request: Request, id: string) {
       .from("offers")
       .update({ status })
       .eq("id", id)
+      .eq("updated_at", row.updated_at)
       .select(OFFER_COLUMNS)
       .maybeSingle();
     if (error) return offerDbFailure(error);
-    if (!data) return offerNotFound(id);
+    if (!data) return publicError("This offer changed. Reload it and try again.", "offer_changed", 409);
     return okJson(offerPayload(data as unknown as OfferRow));
   } catch (error) {
     return serverFailure(error, "Status change failed");
