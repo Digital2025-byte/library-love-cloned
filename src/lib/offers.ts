@@ -243,7 +243,8 @@ export const SCHEDULED_OFFER_ACTIVATION_MESSAGE =
   "Keep this offer in draft or inactive until flight-specific redemption is supported";
 
 export function hasScheduledFlights(details: unknown): boolean {
-  return isObj(details) && Array.isArray(details.scheduledFlights) && details.scheduledFlights.length > 0;
+  const flights = isObj(details) ? details["scheduledFlights"] : undefined;
+  return Array.isArray(flights) && flights.length > 0;
 }
 
 function parseScheduledFlights(c: Checker, raw: unknown, requiredDestination: unknown): Obj[] {
@@ -398,8 +399,8 @@ export function parseOfferInput(body: unknown): ParsedOffer {
   const rawDetails = c.obj(body, "details", "details");
   const details = type && rawDetails ? parseDetails(c, type, tripType, rawDetails) : {};
   if (rawDetails && "scheduledFlights" in rawDetails) {
-    details.scheduledFlights = parseScheduledFlights(
-      c, rawDetails.scheduledFlights, type === "destination" ? details.destination : null
+    details["scheduledFlights"] = parseScheduledFlights(
+      c, rawDetails["scheduledFlights"], type === "destination" ? details["destination"] : null
     );
   }
 
