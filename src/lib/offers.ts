@@ -238,6 +238,54 @@ class Checker {
   }
 }
 
+const MAX_SCHEDULED_FLIGHTS = 100;
+export const SCHEDULED_OFFER_ACTIVATION_MESSAGE =
+  "Keep this offer in draft or inactive until flight-specific redemption is supported";
+
+export function hasScheduledFlights(details: unknown): boolean {
+  return isObj(details) && Array.isArray(details.scheduledFlights) && details.scheduledFlights.length > 0;
+}
+
+function parseScheduledFlights(c: Checker, raw: unknown, requiredDestination: unknown): Obj[] {
+  const field = "details.scheduledFlights";
+  if (!Array.isArray(raw) || raw.length > MAX_SCHEDULED_FLIGHTS) {
+    c.add(field, `must be a list of up to ${MAX_SCHEDULED_FLIGHTS} schedule entries`);
+    return [];
+  }
+  const seen = new Set<string>();
+  const flights: Obj[] = [];
+  for (const flight of raw) {
+    if (!isObj(flight)) {
+      c.add(field, "each entry must describe a scheduled flight");
+      continue;
+    }
+
+    const { flightId, flightNumber, departureDate } = flight;
+    const origin = c.iata(flight, "origin", field);
+    const destination = c.iata(flight, "destination", field);
+    if (typeof flightId !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(flightId)) {
+      c.add(field, "each flight must have a schedule identifier");
+    }
+    if (typeof flightNumber !== "string" || !/^[A-Z0-9]{1,12}$/.test(flightNumber)) {
+      c.add(field, "each flight must have a flight number");
+    }
+    const day = typeof departureDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(departureDate)
+      ? new Date(departureDate + "T00:00:00Z") : null;
+    if (!day || Number.isNaN(day.valueOf()) || day.toISOString().slice(0, 10) !== departureDate) {
+      c.add(field, "each flight must have a valid departure date in YYYY-MM-DD format");
+    }
+    if (origin && origin === destination) c.add(field, "the route must have two different airports");
+    if (requiredDestination && destination !== requiredDestination) {
+      c.add(field, "each flight must match the offer's destination");
+    }
+    const key = [flightId, departureDate, origin, destination].join("|");
+    if (seen.has(key)) c.add(field, "the same departure may only be selected once");
+    seen.add(key);
+    flights.push({ flightId, flightNumber, departureDate, origin, destination });
+  }
+  return flights;
+}
+
 /** Validate `details` for the given type; returns the cleaned object. */
 function parseDetails(c: Checker, type: OfferType, tripType: TripType | null, d: Obj): Obj {
   switch (type) {
@@ -349,6 +397,11 @@ export function parseOfferInput(body: unknown): ParsedOffer {
   }
   const rawDetails = c.obj(body, "details", "details");
   const details = type && rawDetails ? parseDetails(c, type, tripType, rawDetails) : {};
+  if (rawDetails && "scheduledFlights" in rawDetails) {
+    details.scheduledFlights = parseScheduledFlights(
+      c, rawDetails.scheduledFlights, type === "destination" ? details.destination : null
+    );
+  }
 
   // discount
   const discount = c.obj(body, "discount", "discount") ?? {};
@@ -387,6 +440,10 @@ export function parseOfferInput(body: unknown): ParsedOffer {
   let status: OfferStatus = "draft";
   if (body["status"] !== undefined) {
     status = c.enumOf(body, "status", "status", OFFER_STATUSES) ?? "draft";
+  }
+
+  if (status === "active" && hasScheduledFlights(details)) {
+    c.add("details.scheduledFlights", SCHEDULED_OFFER_ACTIVATION_MESSAGE);
   }
 
   if (c.issues.length > 0 || !type || !discountType || !expiryType || !startsAt) {

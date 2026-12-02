@@ -27,6 +27,7 @@ import { createCmsClient } from "../get-pages";
  */
 async function handleList(request: Request) {
   const params = new URL(request.url).searchParams;
+  if (params.get("capability") === "scheduledFlights") return okJson({ scheduledFlights: true });
   const type = params.get("type");
   const status = params.get("status");
   const search = params.get("search")?.trim() ?? "";
